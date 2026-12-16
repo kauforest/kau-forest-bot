@@ -67,6 +67,14 @@ try:
     from PIL import Image
     import pytesseract
 
+    # On Windows (bot running on Husain's PC since 2026-12) Tesseract isn't on
+    # PATH by default: use TESSERACT_CMD, else the installer's default folder.
+    _tess = os.environ.get("TESSERACT_CMD") or (
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe" if os.name == "nt" else ""
+    )
+    if _tess and os.path.exists(_tess):
+        pytesseract.pytesseract.tesseract_cmd = _tess
+
     OCR_AVAILABLE = True
 except ImportError:
     OCR_AVAILABLE = False
@@ -241,6 +249,9 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
+# httpx logs every request at INFO, and Telegram request URLs contain the bot
+# token — keep those lines out of the Railway logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # ---------------------------------------------------------------------------
 # Database
@@ -708,6 +719,51 @@ _EFFECTIVE_CTE = """
         GROUP BY user_id, session_date
     )
 """
+
+
+def ar_hours(n: int) -> str:
+    if n == 1:
+        return "ساعة"
+    if n == 2:
+        return "ساعتين"
+    return f"{n} ساعات" if 3 <= n <= 10 else f"{n} ساعة"
+
+
+def ar_minutes(n: int) -> str:
+    if n == 1:
+        return "دقيقة"
+    if n == 2:
+        return "دقيقتين"
+    return f"{n} دقايق" if 3 <= n <= 10 else f"{n} دقيقة"
+
+
+def ar_time(dt) -> str:
+    """21:00 -> «9:00 م», 06:30 -> «6:30 ص»."""
+    return f"{dt.strftime('%I:%M').lstrip('0')} {'ص' if dt.hour < 12 else 'م'}"
+
+
+def human_duration(minutes: int) -> str:
+    """310 -> «5 ساعات و10 دقايق», 45 -> «45 دقيقة», 120 -> «ساعتين»."""
+    minutes = int(minutes or 0)
+    h, m = divmod(minutes, 60)
+    if h == 0:
+        return ar_minutes(m)
+    if m == 0:
+        return ar_hours(h)
+    return f"{ar_hours(h)} و{ar_minutes(m)}"
+
+
+def group_recently_active(days: int = 3) -> bool:
+    """Anyone logged study time in the last `days` days (today included)?
+    Used to keep the bot quiet while the group is resting (e.g. holidays), so
+    it doesn't post polls nobody answers."""
+    since = (local_today() - timedelta(days=days - 1)).isoformat()
+    conn = db()
+    row = conn.execute(
+        "SELECT 1 FROM sessions WHERE session_date >= ? AND minutes > 0 LIMIT 1", (since,)
+    ).fetchone()
+    conn.close()
+    return row is not None
 
 
 def daily_top_achievers(for_date: date, limit: int = 3):
@@ -3603,21 +3659,40 @@ async def job_sync_website(context: ContextTypes.DEFAULT_TYPE):
     await broadcast_update()
 
 
+DAILY_SIGNOFFS = [
+    "يعطيكم العافية، وبكرة نكمل 🌿",
+    "تصبحون على خير 🤍",
+    "شغل حلو اليوم، الله يوفقكم 🌱",
+    "نامو بدري، بكرة يوم جديد 🌙",
+]
+
+
+def daily_summary_text(for_date: date | None = None) -> str | None:
+    """Tonight's summary, or None when nobody logged anything (no "0" posts)."""
+    day = for_date or local_today()
+    total = daily_total_all()
+    if total <= 0:
+        return None
+    top = daily_top_achievers(day, limit=3)
+    people = len(daily_top_achievers(day, limit=10000))
+    who = "شخص واحد" if people == 1 else ("شخصين" if people == 2 else f"{people} أشخاص")
+    lines = [f"🌙 اليوم ذاكرنا {human_duration(total)} ({who})"]
+    if top:
+        medals = ["🥇", "🥈", "🥉"]
+        lines.append("")
+        for i, r in enumerate(top):
+            lines.append(f"{medals[i]} \u200e{r['name']} — {human_duration(r['total'])}")
+    lines.append("")
+    lines.append(DAILY_SIGNOFFS[day.toordinal() % len(DAILY_SIGNOFFS)])
+    return "\n".join(lines)
+
+
 async def job_daily_summary(context: ContextTypes.DEFAULT_TYPE):
     if not GROUP_CHAT_ID:
         return
-    today = local_today()
-    total = daily_total_all()
-    top = daily_top_achievers(today, limit=3)
-
-    text = f"🌲 دقائق التركيز اليوم: {total}\n"
-    if top:
-        medals = ["🥇", "🥈", "🥉"]
-        text += "\n👑 أبطال اليوم:\n"
-        for i, r in enumerate(top):
-            batch_tag = f" [{r['batch']}]" if r["batch"] else ""
-            text += f"{medals[i]} {r['name']}{batch_tag} — {r['total']} دقيقة\n"
-    text += "\nاستمروا، الغابة تكبر! 🍃"
+    text = daily_summary_text()
+    if not text:
+        return  # nobody logged today: say nothing rather than announce a 0
 
     await context.bot.send_message(
         chat_id=GROUP_CHAT_ID,
@@ -3794,9 +3869,9 @@ def render_schedule_message(sched: dict) -> str:
     (shown struck through with a checkmark). HTML parse mode, since
     Telegram's legacy Markdown doesn't support strikethrough."""
     lines = [
-        "🌲 <b>جدول المذاكرة الجماعي اليوم</b>",
+        "🌲 <b>فترات المذاكرة اليوم</b>",
         "",
-        "أي فترة، اللي يذاكر وقتها من الأدمنز يسوي Plant Together بتطبيق Forest ويبعث رابط الانضمام هنا 🔗",
+        "قبل كل فترة بـ8 دقايق ينزل هنا رابط غرفة Forest، ادخل وذاكر معنا 🤍",
         "",
     ]
     done_set = sched.get("done", set())
@@ -3807,7 +3882,7 @@ def render_schedule_message(sched: dict) -> str:
             icon = "🕌" if "صلاة" in label else "📚"
             lines.append(f"{icon} <i>{label}</i>")
             lines.append("")
-        line = f"⏰ {start.strftime('%I:%M %p')} – {end.strftime('%I:%M %p')}"
+        line = f"⏰ {ar_time(start)} – {ar_time(end)}"
         if start.isoformat() in done_set:
             lines.append(f"✅ <s>{line}</s>")
         else:
@@ -3986,11 +4061,10 @@ def _block_minutes(start: datetime, end: datetime) -> int:
 
 def _room_post_text(start: datetime, end: datetime, minutes: int, code: str) -> str:
     return (
-        "🌲 غرفة Forest جاهزة للفترة القادمة\n"
-        f"⏰ {start.strftime('%I:%M %p')} – {end.strftime('%I:%M %p')} ({minutes} دقيقة)\n\n"
-        f"👈 اضغط وادخل:\n{forest_join_link(code)}\n"
-        f"🔑 أو بالكود: \u200e{code}\n\n"
-        f"تبدأ الجلسة الساعة {start.strftime('%I:%M %p')} بالضبط — ادخلوا قبلها 🌱"
+        f"🌲 نذاكر سوا الساعة {ar_time(start)} ({human_duration(minutes)})\n\n"
+        f"ادخل من هنا 👇\n{forest_join_link(code)}\n"
+        f"أو بالكود: \u200e{code}\n\n"
+        f"نبدأ {ar_time(start)} بالضبط، ادخل قبلها 🌱"
     )
 
 
@@ -4000,6 +4074,16 @@ async def _notify_managers(context, text: str):
             await context.bot.send_message(chat_id=mid, text=text)
         except Exception:
             logger.info(f"Could not DM manager {mid}")
+
+
+async def _delete_room_post(context, room: dict):
+    if not room.get("msg_id"):
+        return
+    try:
+        await context.bot.delete_message(chat_id=GROUP_CHAT_ID, message_id=room["msg_id"])
+    except Exception:
+        # Can't delete (e.g. missing admin right): fall back to a short, calm note.
+        await _edit_room_post(context, room, "هالمرة ما اكتملنا، نلتقي الفترة الجاية 🌿")
 
 
 async def _edit_room_post(context, room: dict, extra: str):
@@ -4095,7 +4179,8 @@ async def _auto_host_start(context, key: str, attempt: int):
         sched = _get_today_schedule(context)
         sched.setdefault("link_sent", set()).add(key)  # lets the block auto-tick ✅ when it ends
         _save_schedule_state(sched)
-        await _edit_room_post(context, room, "✅ بدأت الجلسة — بالتوفيق للكل!")
+        who = "واحد معنا" if joined == 1 else (f"{joined} معنا" if joined > 1 else "")
+        await _edit_room_post(context, room, "✅ بدأنا" + (f"، {who}" if who else "") + ". الله يوفقكم")
         return
     if attempt == 1:
         # Count the minute from the block's start time, not from when the
@@ -4106,7 +4191,9 @@ async def _auto_host_start(context, key: str, attempt: int):
         return
     final_state = "not_enough" if res.get("ok") else "failed"
     _persist_room(context, key, state=final_state, last_error=str(res.get("error") or ""))
-    await _edit_room_post(context, room, "ما اكتمل العدد هالمرة، نلتقي بالفترة الجاية 🌿")
+    # Nobody joined: remove the post instead of leaving a "not enough people"
+    # note in the topic — a row of those made the group look empty.
+    await _delete_room_post(context, room)
     await agent_call("close_room", timeout=90)
     if final_state == "failed":
         await _notify_managers(context, f"⚠️ الاستضافة التلقائية: تعذّر بدء الغرفة.\nالسبب: {res.get('error')}")
@@ -4188,25 +4275,10 @@ async def job_check_schedule_pings(context: ContextTypes.DEFAULT_TYPE):
     if not sched:
         return
     now = local_now()
-    handled = await _auto_host_tick(context, sched, now)
-    changed = False
-    for start, end in sched["blocks"]:
-        if start.isoformat() in handled:
-            continue
-        ping_time = start - timedelta(minutes=5)
-        if ping_time <= now < start and start.isoformat() not in sched["pinged"]:
-            sched["pinged"].add(start.isoformat())  # string, not datetime — keeps it JSON-serializable
-            changed = True
-            await context.bot.send_message(
-                chat_id=GROUP_CHAT_ID,
-                text=(
-                    f"🌲 تبدأ فترة مذاكرة بعد ٥ دقايق ({start.strftime('%I:%M %p')} – {end.strftime('%I:%M %p')})\n"
-                    "لو ما فيه رابط بعد، أحد الأدمنز يبدأ Plant Together ويشاركه هنا."
-                ),
-                **_topic_kwargs(TOPIC_SESSIONS_ID),
-            )
-    if changed:
-        _save_schedule_state(sched)
+    await _auto_host_tick(context, sched, now)
+    # The old 5-minute "an admin starts Plant Together" ping is gone (2026-12):
+    # nobody hosted by hand anymore, so without a room it was just noise. If
+    # the PC helper can't make a room, managers get a DM instead.
 
 
 async def cmd_autohost(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4288,13 +4360,15 @@ async def cmd_testroom(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.application.create_task(_test_room_flow(context, update.effective_chat.id, minutes, 180))
 
 
-DAILY_POLL_QUESTION = "⏱️ كم ساعة ذاكرت اليوم؟"
-DAILY_POLL_OPTIONS = ["لسا ما بدأت 😅", "أقل من ساعة", "1-2 ساعة", "3-4 ساعات", "5+ ساعات 🔥"]
+DAILY_POLL_QUESTION = "كم ذاكرت اليوم لين الحين؟"
+DAILY_POLL_OPTIONS = ["لسا ما بديت 😅", "أقل من ساعة", "ساعة لساعتين", "٣ لـ٤ ساعات", "٥ وأكثر 🔥"]
 
 
 async def job_daily_poll(context: ContextTypes.DEFAULT_TYPE):
     if not GROUP_CHAT_ID:
         return
+    if not group_recently_active(days=3):
+        return  # nobody has logged for 3 days: a poll with no votes just looks empty
     await context.bot.send_poll(
         chat_id=GROUP_CHAT_ID,
         question=DAILY_POLL_QUESTION,
@@ -4375,6 +4449,40 @@ async def job_weekly_personal_recap(context: ContextTypes.DEFAULT_TYPE):
             logger.info(f"Could not DM weekly recap to user {u['user_id']}")
 
 
+def weekly_leaderboard_text(rows, week_start: date, last_week_start: date) -> str | None:
+    """Saturday-night wrap-up. Short: top 5, most improved, one line per batch.
+    No "last batch, you're losing" line any more — it read like a scold."""
+    rows = [r for r in rows if (r["total"] or 0) > 0]
+    if not rows:
+        return None
+    total = sum(r["total"] for r in rows)
+    medals = ["🥇", "🥈", "🥉"]
+    people = len(rows)
+    who = "شخص واحد" if people == 1 else ("شخصين" if people == 2 else f"{people} أشخاص")
+    lines = [f"🏆 أسبوعنا: {human_duration(total)} مذاكرة ({who})", ""]
+    for i, r in enumerate(rows[:5]):
+        prefix = medals[i] if i < 3 else f"{i + 1}."
+        batch_tag = f" · {r['batch']}" if r["batch"] else ""
+        lines.append(f"{prefix} \u200e{r['name']}{batch_tag} — {human_duration(r['total'])}")
+
+    best_user, delta = most_improved(week_start, last_week_start)
+    if best_user and delta > 0:
+        lines.append(f"\n📈 أكثر واحد تحسّن: \u200e{best_user} (+{human_duration(delta)} عن الأسبوع اللي قبله)")
+
+    registered_batches = [b for b in VALID_BATCHES if batch_member_count(b) > 0]
+    totals = batch_totals(week_start)
+    active = [b for b in registered_batches if totals.get(b, 0) > 0]
+    if len(active) > 1:
+        averages = batch_averages(week_start)
+        ranked = sorted(active, key=lambda b: totals.get(b, 0), reverse=True)
+        lines.append("\n⚔️ الدفعات:")
+        for b in ranked:
+            lines.append(f"{b}: {human_duration(totals.get(b, 0))} (متوسط الفرد {human_duration(averages.get(b, 0))})")
+
+    lines.append("\nأسبوع جديد بدأ، الكل يبدأ من الصفر 🌱")
+    return "\n".join(lines)
+
+
 async def job_weekly_leaderboard(context: ContextTypes.DEFAULT_TYPE):
     if not GROUP_CHAT_ID:
         return
@@ -4389,44 +4497,11 @@ async def job_weekly_leaderboard(context: ContextTypes.DEFAULT_TYPE):
             week_start, winner["user_id"], winner["name"], winner["batch"], winner["total"]
         )
 
-    medals = ["🥇", "🥈", "🥉"]
-    lines = ["🏆 نتيجة هذا الأسبوع (كل الدفعات):\n"]
-    for i, r in enumerate(rows):
-        prefix = medals[i] if i < 3 else f"{i+1}."
-        batch_tag = f" [{r['batch']}]" if r["batch"] else ""
-        lines.append(f"{prefix} {r['name']}{batch_tag} — {r['total']} دقيقة")
-
-    best_user, delta = most_improved(week_start, last_week_start)
-    if best_user and delta > 0:
-        lines.append(f"\n📈 الأكثر تحسنًا: {best_user} (+{delta} دقيقة عن الأسبوع الماضي)")
-
-    # Per-batch breakdown, only for batches with any activity this week
-    active_batches = batches_with_activity(week_start)
-    for batch in active_batches:
-        batch_rows = leaderboard(week_start, limit=3, batch=batch)
-        if not batch_rows:
-            continue
-        lines.append(f"\n🎓 أفضل 3 في {batch}:")
-        for i, r in enumerate(batch_rows):
-            prefix = medals[i] if i < 3 else f"{i+1}."
-            lines.append(f"{prefix} {r['name']} — {r['total']} دقيقة")
-
-    # Batch-vs-batch: both the raw total (recruitment incentive) and the
-    # per-capita average (fairness), for every batch with at least one
-    # registered member.
-    registered_batches = [b for b in VALID_BATCHES if batch_member_count(b) > 0]
-    if len(registered_batches) > 1:
-        totals = batch_totals(week_start)
-        averages = batch_averages(week_start)
-        ranked = sorted(registered_batches, key=lambda b: totals.get(b, 0), reverse=True)
-        lines.append("\n⚔️ حرب الدفعات (إجمالي / متوسط الفرد):")
-        for b in ranked:
-            lines.append(f"— {b}: {totals.get(b, 0)} د إجمالي، {averages.get(b, 0)} د/فرد")
-        last_batch = ranked[-1]
-        lines.append(f"\n⚠️ {last_batch} في آخر الترتيب هذا الأسبوع — ادعوا أصحابكم قبل لا تخسرون!")
-
+    text = weekly_leaderboard_text(rows, week_start, last_week_start)
+    if not text:
+        return  # an empty week: no post, nobody to celebrate
     await context.bot.send_message(
-        chat_id=GROUP_CHAT_ID, text="\n".join(lines), **_topic_kwargs(TOPIC_ACHIEVEMENTS_ID)
+        chat_id=GROUP_CHAT_ID, text=text, **_topic_kwargs(TOPIC_ACHIEVEMENTS_ID)
     )
 
 
@@ -4463,9 +4538,11 @@ async def job_monthly_recap(context: ContextTypes.DEFAULT_TYPE):
         return  # nothing logged last month — don't post an empty recap
 
     month_name = ARABIC_MONTHS[last_month_start.month - 1]
-    text = f"📅 ملخص شهر {month_name}:\n— إجمالي الدقائق: {total} ({total // 60} ساعة)\n"
+    text = f"📅 شهر {month_name} خلص، وذاكرنا فيه {human_duration(total)} 👏\n"
     if best_day:
-        text += f"— أكثر يوم نشاطًا: {best_day['session_date']} ({best_day['m']} دقيقة)\n"
+        bd = date.fromisoformat(best_day["session_date"])
+        text += f"أقوى يوم كان {bd.day} {month_name} ({human_duration(best_day['m'])})\n"
+    text += "\nشهر جديد، نبدأ من جديد 🌱"
     await context.bot.send_message(chat_id=GROUP_CHAT_ID, text=text, **_topic_kwargs(TOPIC_ACHIEVEMENTS_ID))
 
 

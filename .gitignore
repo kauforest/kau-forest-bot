@@ -26,3 +26,7 @@ forest_host/agent_state.json
 forest_host/agent.log
 forest_host/lab/
 forest_host/captures/
+
+# bot running on the PC: secrets file lives only there
+pc/bot.env
+bot.env
