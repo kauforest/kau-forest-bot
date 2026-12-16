@@ -28,5 +28,5 @@ forest_host/lab/
 forest_host/captures/
 
 # bot running on the PC: secrets file lives only there
-pc/bot_env.bat
-bot_env.bat
+pc/bot.env
+bot.env

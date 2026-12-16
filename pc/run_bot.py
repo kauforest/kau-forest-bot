@@ -1,0 +1,51 @@
+"""Starts forest_bot.py on Husain's PC with the settings copied from Railway.
+
+bot.env (next to this file, never committed) is Railway's Variables -> Raw Editor
+pasted as-is: KEY="value" lines. Railway-only names are dropped and the
+database/port are pointed at this PC.
+"""
+import os
+import runpy
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENV_FILE = os.path.join(HERE, "bot.env")
+
+
+def load_env(path: str) -> dict:
+    env = {}
+    with open(path, encoding="utf-8-sig") as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key, val = key.strip(), val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+                val = val[1:-1]
+            env[key] = val
+    return env
+
+
+def main():
+    if not os.path.exists(ENV_FILE):
+        sys.exit(f"Missing {ENV_FILE} — paste Railway's Variables (Raw Editor) into it first.")
+    env = load_env(ENV_FILE)
+    for k in list(env):
+        if k.startswith("RAILWAY_"):
+            del env[k]
+    env["DB_PATH"] = os.path.join(HERE, "forest.db")
+    env.setdefault("PORT", "8765")
+    missing = [k for k in ("BOT_TOKEN", "GROUP_CHAT_ID") if not env.get(k)]
+    if missing:
+        sys.exit(f"bot.env is missing: {', '.join(missing)}")
+    if not os.path.exists(env["DB_PATH"]):
+        sys.exit(f"Missing database {env['DB_PATH']} — it must be copied here before the first start.")
+    os.environ.update(env)
+    os.chdir(HERE)
+    sys.argv = [os.path.join(HERE, "forest_bot.py")]
+    runpy.run_path(sys.argv[0], run_name="__main__")
+
+
+if __name__ == "__main__":
+    main()

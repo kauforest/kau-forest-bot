@@ -7,10 +7,10 @@ Layout on the PC:
 ```
 C:\Users\pc\forest_host\            host_agent.py (room helper), start_forest.bat
 C:\Users\pc\forest_host\bot\        forest_bot.py, assets\fonts, run_bot.bat,
-                                    bot_env.bat (secrets: NOT in git), forest.db
+                                    bot.env (Railway variables, secrets: NOT in git), run_bot.py, forest.db
 ```
-- `bot_env.bat` sets every variable Railway had (`BOT_TOKEN`, `GROUP_CHAT_ID`, `DB_PATH=...\bot\forest.db`, …).
-  It is written straight to the PC and must never be committed.
+- `bot.env` is Railway's Variables → Raw Editor pasted as-is; `run_bot.py` loads it, drops `RAILWAY_*`, and points `DB_PATH` at `bot\forest.db` and `PORT` at 8765.
+  It is created by Husain on the PC and must never be committed.
 - `start_forest.bat` (also copied into the Windows Startup folder as `forest_host_helper.bat`) starts the bot
   window, waits, then starts the helper with `FOREST_BOT_WS=ws://127.0.0.1:8765` (local, no internet hop).
 - `run_bot.bat` restarts the bot 15 s after any crash.
