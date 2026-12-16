@@ -158,7 +158,7 @@ conn = fb.db()
 expect = conn.execute(fb._EFFECTIVE_CTE + "SELECT SUM(minutes) m FROM daily_effective WHERE session_date < :until",
                       {"since": prev.replace(day=1).isoformat(), "until": first.isoformat()}).fetchone()["m"]
 conn.close()
-check("monthly recap covers the month that ended", str(expect) in txt and fb.ARABIC_MONTHS[prev.month - 1] in txt,
+check("monthly recap covers the month that ended", fb.human_duration(expect) in txt and fb.ARABIC_MONTHS[prev.month - 1] in txt,
       txt.replace("\n", " | "))
 
 # ---- 9. weekly personal recap counts only last week --------------------
@@ -229,10 +229,11 @@ fb.BACKUP_GITHUB_REPO = ""; fb.GITHUB_TOKEN = ""
 # ---- 9d. Forest auto-host (fake PC helper, fake Telegram) ---------------
 import asyncio as _aio
 class Sent:
-    def __init__(self): self.msgs = []; self.edits = []; self.n = 100
+    def __init__(self): self.msgs = []; self.edits = []; self.deleted = []; self.n = 100
     async def send_message(self, chat_id, text, **kw):
         self.n += 1; self.msgs.append((chat_id, text, kw)); return types.SimpleNamespace(message_id=self.n)
     async def edit_message_text(self, chat_id, message_id, text, **kw): self.edits.append((message_id, text))
+    async def delete_message(self, chat_id, message_id): self.deleted.append(message_id)
 class App:
     def __init__(self): self.bot_data = {}; self.tasks = []
     def create_task(self, coro): self.tasks.append(_aio.ensure_future(coro))
@@ -311,7 +312,7 @@ async def auto_host_tests():
     await fb.job_check_schedule_pings(c); await settle(c)
     room = fb._load_schedule_state()["rooms"][st.isoformat()]
     check("auto-host: second try starts the session", room["state"] == "started" and agA.cmds.count("start_room") == 2, room["state"])
-    check("auto-host: post edited to 'started'", any("بدأت الجلسة" in e[1] for e in c.bot.edits))
+    check("auto-host: post edited to 'started'", any("بدأنا" in e[1] for e in c.bot.edits), str(c.bot.edits))
     check("auto-host: block will auto-tick ✅", st.isoformat() in fb._load_schedule_state()["link_sent"])
     hs = json.loads(fb.get_setting("autohost_stats") or "{}")
     check("auto-host: all-time counters kept for /impact",
@@ -375,8 +376,8 @@ async def auto_host_tests():
         fb.local_now = lambda m_before=m_before: st - timedelta(minutes=m_before)
         await fb.job_check_schedule_pings(c); await settle(c)
     room = fb._load_schedule_state()["rooms"][st.isoformat()]
-    check("auto-host: still busy at 3 min -> gives up, old ping as backup", room["state"] == "create_failed"
-          and any("أحد الأدمنز" in m[1] for m in c.bot.msgs), room["state"])
+    check("auto-host: still busy at 3 min -> gives up quietly (managers DM'd, no group noise)", room["state"] == "create_failed"
+          and not any(m[0] == fb.GROUP_CHAT_ID for m in c.bot.msgs), room["state"])
 
     # --- scenario B: nobody joins -> calm message + room closed
     c = make_ctx(); base, st = plan_day(c, 6)
@@ -386,15 +387,15 @@ async def auto_host_tests():
         fb.local_now = lambda t=t: t
         await fb.job_check_schedule_pings(c); await settle(c)
     room = fb._load_schedule_state()["rooms"][st.isoformat()]
-    check("auto-host: still <2 after retry -> 'not enough' + close", room["state"] == "not_enough" and "close_room" in agB.cmds
-          and any("ما اكتمل العدد" in e[1] for e in c.bot.edits), room["state"])
+    check("auto-host: still <2 after retry -> post deleted + room closed", room["state"] == "not_enough" and "close_room" in agB.cmds
+          and room.get("msg_id") in c.bot.deleted and not c.bot.edits, room["state"])
 
     # --- scenario C: helper offline -> old manual-host ping as before
     fb._agent_disconnected(agB)
     c = make_ctx(); base, st = plan_day(c, 4)
     fb.local_now = lambda: base
     await fb.job_check_schedule_pings(c); await settle(c)
-    check("auto-host: helper offline -> falls back to the old ping", any("أحد الأدمنز" in m[1] for m in c.bot.msgs))
+    check("auto-host: helper offline -> no group message (old admin ping removed)", not c.bot.msgs)
 
     # --- scenario D: auto-host switched off -> old ping
     agD = FakeAgent([])
@@ -403,7 +404,7 @@ async def auto_host_tests():
     c = make_ctx(); base, st = plan_day(c, 4)
     fb.local_now = lambda: base
     await fb.job_check_schedule_pings(c); await settle(c)
-    check("auto-host: switched off -> no room, old ping", "create_room" not in agD.cmds and any("أحد الأدمنز" in m[1] for m in c.bot.msgs))
+    check("auto-host: switched off -> no room, no ping", "create_room" not in agD.cmds and not c.bot.msgs)
 
     # --- scenario E: group posting kill-switch off -> nothing at all
     fb.set_setting("auto_host_enabled", "true"); fb.set_setting("schedule_posting_enabled", "false")
@@ -425,6 +426,45 @@ async def auto_host_tests():
     fb.local_now = real_now; fb.GROUP_CHAT_ID = "-100123"
 
 _aio.run(auto_host_tests())
+
+# ---- 9f. human tone + quiet days (2026-12) ------------------------------
+check("human_duration: minutes only", fb.human_duration(45) == "45 دقيقة")
+check("human_duration: Arabic dual/plural", fb.human_duration(120) == "ساعتين" and fb.human_duration(310) == "5 ساعات و10 دقايق"
+      and fb.human_duration(61) == "ساعة ودقيقة" and fb.human_duration(722) == "12 ساعة ودقيقتين", fb.human_duration(310))
+_orig_total = fb.daily_total_all
+fb.daily_total_all = lambda: 0
+check("daily summary: nobody logged -> no post (no more '0 minutes')", fb.daily_summary_text() is None)
+c0 = ctx(); asyncio.run(fb.job_daily_summary(c0))
+check("daily summary job sends nothing on an empty day", not c0.bot.sent)
+fb.daily_total_all = _orig_total
+fb.daily_total_all = lambda: 185
+txt_d = fb.daily_summary_text()
+fb.daily_total_all = _orig_total
+check("daily summary reads like a person, not a report", txt_d and "ذاكرنا 3 ساعات و5 دقايق" in txt_d and "دقائق التركيز" not in txt_d, (txt_d or "").replace("\n", " | "))
+check("daily summary keeps @usernames readable in Arabic (LRM)", txt_d and "\u200e@" in txt_d)
+print("----- daily summary sample -----\n" + (txt_d or "") + "\n--------------------------------")
+ws_ = fb.week_start_for(fb.local_today())
+wt_ = fb.weekly_leaderboard_text(fb.leaderboard(ws_), ws_, ws_ - timedelta(days=7))
+check("weekly post: short, top 5 max, no scolding line", wt_ and wt_.count("\n—") == 0 and "قبل لا تخسرون" not in wt_ and "أسبوع جديد" in wt_, (wt_ or "")[:120])
+check("weekly post: empty week -> nothing", fb.weekly_leaderboard_text([], ws_, ws_ - timedelta(days=7)) is None)
+print("----- weekly sample -----\n" + (wt_ or "") + "\n-------------------------")
+check("group active when someone logged in the last 3 days", fb.group_recently_active(3))
+_orig_today = fb.local_today
+fb.local_today = lambda: _orig_today() + timedelta(days=200)
+check("group NOT active after a long quiet spell", not fb.group_recently_active(3))
+cp = ctx(); asyncio.run(fb.job_daily_poll(cp))
+check("daily poll skipped while the group is quiet", not cp.bot.sent)
+fb.local_today = _orig_today
+cp = ctx(); asyncio.run(fb.job_daily_poll(cp))
+check("daily poll still goes out when people are active", len(cp.bot.sent) == 1 and cp.bot.sent[0][1] == fb.DAILY_POLL_QUESTION)
+_sched = {"blocks": fb.build_study_schedule(fb.local_today())[0], "gap_labels": {}, "done": set()}
+check("schedule post says the link comes 8 min before (not 'an admin hosts')", "8 دقايق" in fb.render_schedule_message(_sched)
+      and "الأدمنز" not in fb.render_schedule_message(_sched))
+_st = datetime(2026, 12, 20, 21, 0)
+_rp = fb._room_post_text(_st, _st + timedelta(minutes=60), 60, "ABCD1234")
+check("room post: short and human, link + code kept", "نذاكر سوا الساعة 9:00 م (ساعة)" in _rp and "join-room?token=ABCD1234" in _rp and "\u200eABCD1234" in _rp, _rp.replace("\n", " | "))
+import logging as _lg
+check("bot token no longer printed in logs (httpx at WARNING)", _lg.getLogger("httpx").level >= _lg.WARNING)
 
 # ---- 9e. /impact (community totals for reports / CV) ---------------------
 st_ = fb.impact_stats()
