@@ -67,6 +67,14 @@ try:
     from PIL import Image
     import pytesseract
 
+    # On Windows (bot running on Husain's PC since 2026-12) Tesseract isn't on
+    # PATH by default: use TESSERACT_CMD, else the installer's default folder.
+    _tess = os.environ.get("TESSERACT_CMD") or (
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe" if os.name == "nt" else ""
+    )
+    if _tess and os.path.exists(_tess):
+        pytesseract.pytesseract.tesseract_cmd = _tess
+
     OCR_AVAILABLE = True
 except ImportError:
     OCR_AVAILABLE = False

@@ -1,0 +1,7 @@
+# Bot on Husain's Windows PC (Python 3.14). Pillow 10.4 (Dockerfile pin) has no
+# wheel for 3.14, so take a current one; the rest match requirements.txt.
+python-telegram-bot[job-queue]==21.6
+pillow>=11
+pytesseract==0.3.13
+requests==2.32.3
+websockets>=13.1
