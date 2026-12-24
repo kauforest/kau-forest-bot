@@ -29,7 +29,34 @@ def load_env(path: str) -> dict:
     return env
 
 
+class _Tee:
+    """Writes everything the bot prints to bot.log as well as the window,
+    so it can be checked remotely."""
+
+    def __init__(self, stream, path):
+        self.stream = stream
+        self.file = open(path, "a", encoding="utf-8", buffering=1)
+
+    def write(self, data):
+        try:
+            self.stream.write(data)
+        except Exception:
+            pass
+        self.file.write(data)
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except Exception:
+            pass
+        self.file.flush()
+
+
 def main():
+    log_path = os.path.join(HERE, "bot.log")
+    sys.stdout = _Tee(sys.stdout, log_path)
+    sys.stderr = _Tee(sys.stderr, log_path)
+    print("=== run_bot.py starting ===", flush=True)
     env_file = next((p for p in ENV_CANDIDATES if os.path.exists(p) and os.path.getsize(p) > 20), None)
     if not env_file:
         sys.exit("Missing bot.env — paste Railway's Variables (Raw Editor) into PASTE_RAILWAY_VARIABLES_HERE.txt first.")
