@@ -9,7 +9,9 @@ import runpy
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENV_FILE = os.path.join(HERE, "bot.env")
+# Either name works: bot.env, or the text file Husain pastes Railway's raw
+# variables into (easier to open in Notepad by double-clicking).
+ENV_CANDIDATES = [os.path.join(HERE, n) for n in ("bot.env", "PASTE_RAILWAY_VARIABLES_HERE.txt")]
 
 
 def load_env(path: str) -> dict:
@@ -28,9 +30,10 @@ def load_env(path: str) -> dict:
 
 
 def main():
-    if not os.path.exists(ENV_FILE):
-        sys.exit(f"Missing {ENV_FILE} — paste Railway's Variables (Raw Editor) into it first.")
-    env = load_env(ENV_FILE)
+    env_file = next((p for p in ENV_CANDIDATES if os.path.exists(p) and os.path.getsize(p) > 20), None)
+    if not env_file:
+        sys.exit("Missing bot.env — paste Railway's Variables (Raw Editor) into PASTE_RAILWAY_VARIABLES_HERE.txt first.")
+    env = load_env(env_file)
     for k in list(env):
         if k.startswith("RAILWAY_"):
             del env[k]
