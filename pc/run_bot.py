@@ -9,7 +9,9 @@ import runpy
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENV_FILE = os.path.join(HERE, "bot.env")
+# Either name works: bot.env, or the text file Husain pastes Railway's raw
+# variables into (easier to open in Notepad by double-clicking).
+ENV_CANDIDATES = [os.path.join(HERE, n) for n in ("bot.env", "PASTE_RAILWAY_VARIABLES_HERE.txt")]
 
 
 def load_env(path: str) -> dict:
@@ -27,15 +29,45 @@ def load_env(path: str) -> dict:
     return env
 
 
+class _Tee:
+    """Writes everything the bot prints to bot.log as well as the window,
+    so it can be checked remotely."""
+
+    def __init__(self, stream, path):
+        self.stream = stream
+        self.file = open(path, "a", encoding="utf-8", buffering=1)
+
+    def write(self, data):
+        try:
+            self.stream.write(data)
+        except Exception:
+            pass
+        self.file.write(data)
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except Exception:
+            pass
+        self.file.flush()
+
+
 def main():
-    if not os.path.exists(ENV_FILE):
-        sys.exit(f"Missing {ENV_FILE} — paste Railway's Variables (Raw Editor) into it first.")
-    env = load_env(ENV_FILE)
+    log_path = os.path.join(HERE, "bot.log")
+    sys.stdout = _Tee(sys.stdout, log_path)
+    sys.stderr = _Tee(sys.stderr, log_path)
+    print("=== run_bot.py starting ===", flush=True)
+    env_file = next((p for p in ENV_CANDIDATES if os.path.exists(p) and os.path.getsize(p) > 20), None)
+    if not env_file:
+        sys.exit("Missing bot.env — paste Railway's Variables (Raw Editor) into PASTE_RAILWAY_VARIABLES_HERE.txt first.")
+    env = load_env(env_file)
     for k in list(env):
         if k.startswith("RAILWAY_"):
             del env[k]
     env["DB_PATH"] = os.path.join(HERE, "forest.db")
-    env.setdefault("PORT", "8765")
+    # 8765 is taken on the PC by another program (it answers plain HTTP 200),
+    # so the bot and the helper meet on 18765 instead.
+    env["PORT"] = "18765"
     missing = [k for k in ("BOT_TOKEN", "GROUP_CHAT_ID") if not env.get(k)]
     if missing:
         sys.exit(f"bot.env is missing: {', '.join(missing)}")
@@ -44,6 +76,10 @@ def main():
     os.environ.update(env)
     os.chdir(HERE)
     sys.argv = [os.path.join(HERE, "forest_bot.py")]
+    # Python 3.14 no longer creates an event loop on demand, and
+    # python-telegram-bot 21.6's run_polling() still asks for one.
+    import asyncio
+    asyncio.set_event_loop(asyncio.new_event_loop())
     runpy.run_path(sys.argv[0], run_name="__main__")
 
 

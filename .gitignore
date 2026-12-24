@@ -30,3 +30,7 @@ forest_host/captures/
 # bot running on the PC: secrets file lives only there
 pc/bot.env
 bot.env
+
+# filled in on the PC only
+PASTE_RAILWAY_VARIABLES_HERE.txt
+bot.log

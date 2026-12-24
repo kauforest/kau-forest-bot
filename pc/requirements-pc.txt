@@ -3,5 +3,5 @@
 python-telegram-bot[job-queue]==21.6
 pillow>=11
 pytesseract==0.3.13
-requests==2.32.3
+requests>=2.32.3   # not pinned: other tools on the PC (google-api-core) need >=2.33
 websockets>=13.1

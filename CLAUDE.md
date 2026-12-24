@@ -8,6 +8,17 @@ A Telegram bot + companion website that gamifies competitive study-hour tracking
 
 Launched publicly Oct 3, 2026. Group has 100+ real members. **Treat every change as touching a real, live, public system — not a prototype.**
 
+
+## ⚠️ Hosting moved: the bot runs on Husain's PC since 2026-12-24 (not Railway)
+
+Railway's trial expired after an unpaid invoice (redeploys refused), so the bot now runs on Husain's Windows PC next to the Forest room helper. See `pc/README.md`. In short:
+- Folder `C:\Users\pc\forest_host\bot\`: `forest_bot.py`, `run_bot.py` (loads `PASTE_RAILWAY_VARIABLES_HERE.txt` / `bot.env`, git-ignored), `forest.db`, `bot.log`.
+- `start_forest.bat` (copied into the Windows Startup folder) starts the bot, then the helper on `ws://127.0.0.1:18765` (8765 is taken on the PC).
+- **Deploying a change = copying the new `forest_bot.py` to that folder and restarting the "Forest bot" window**, not merging to GitHub (merges no longer deploy anything).
+- Python 3.14 + PTB 21.6: `run_bot.py` creates the event loop itself.
+- The website's live feed pointed at Railway, so it shows the static `docs/data.json` only.
+- The env-var section below still lists the right names; Railway-specific notes are historical.
+
 ## Architecture
 
 - **Bot**: `forest_bot.py`, Python, `python-telegram-bot` library, deployed on Railway.
