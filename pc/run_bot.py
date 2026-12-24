@@ -65,7 +65,9 @@ def main():
         if k.startswith("RAILWAY_"):
             del env[k]
     env["DB_PATH"] = os.path.join(HERE, "forest.db")
-    env.setdefault("PORT", "8765")
+    # 8765 is taken on the PC by another program (it answers plain HTTP 200),
+    # so the bot and the helper meet on 18765 instead.
+    env["PORT"] = "18765"
     missing = [k for k in ("BOT_TOKEN", "GROUP_CHAT_ID") if not env.get(k)]
     if missing:
         sys.exit(f"bot.env is missing: {', '.join(missing)}")
