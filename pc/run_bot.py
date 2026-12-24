@@ -74,6 +74,10 @@ def main():
     os.environ.update(env)
     os.chdir(HERE)
     sys.argv = [os.path.join(HERE, "forest_bot.py")]
+    # Python 3.14 no longer creates an event loop on demand, and
+    # python-telegram-bot 21.6's run_polling() still asks for one.
+    import asyncio
+    asyncio.set_event_loop(asyncio.new_event_loop())
     runpy.run_path(sys.argv[0], run_name="__main__")
 
 
