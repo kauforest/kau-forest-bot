@@ -383,6 +383,40 @@ H.dump = lambda: [{"text": f"{state14['m']} minute", "desc": "", "click": False,
 ORIG_SET_TIMER(90)
 check("set_timer reaches 90 by swiping where the ruler really is", state14["m"] == 90 and all(abs(y - 1372) < 20 for y in swipes14), f"{state14['m']} via y={set(swipes14)}")
 
+print("\n[15] Forest stops answering taps (recap pop-up, 2026-12-25)")
+fresh()
+H.dump = lambda: [{"text": "Your weekly focus recap is ready. See your highlights from last week.", "desc": "", "click": False, "b": (300, 700, 780, 800)},
+                  {"text": "Take a Look!", "desc": "", "click": True, "b": (330, 900, 750, 980)}]
+H.classify = ORIG_CLASSIFY
+H.screen_pixels = lambda: ORIG_HOME_IMG
+check("weekly recap pop-up is recognised", H.classify() == "recap_dialog")
+calls15 = []
+H.open_forest = lambda: calls15.append("open")
+H.tidy = lambda max_steps=6: calls15.append("tidy") or "home"
+H.tap = lambda x, y, pause=1.5: calls15.append(("tap", x, y))
+H.swipe = lambda *a, **k: None
+_orig_adb = H.adb
+H.adb = lambda *a, **k: calls15.append(("adb",) + a) or ""
+state15 = {"opened": False, "m": 60}
+def _dump15():
+    # the sheet only opens after Forest was force-stopped and reopened
+    if any(c[:3] == ("adb", "shell", "am") for c in calls15 if isinstance(c, tuple)):
+        return [{"text": f"{state15['m']} minute", "desc": "", "click": False, "b": (427, 1270, 654, 1328)}]
+    return []
+H.dump = _dump15
+ORIG_SET_TIMER(60)
+check("timer doesn't open -> Forest is force-stopped and reopened, then it works",
+      ("adb", "shell", "am", "force-stop", "cc.forestapp") in calls15 and "open" in calls15)
+calls15.clear()
+H.dump = lambda: []
+try:
+    ORIG_SET_TIMER(60)
+    check("still stuck after a restart -> clear error", False)
+except H.ForestError as e:
+    check("still stuck after a restart -> clear error", "even after restarting Forest" in str(e))
+check("…and Forest is restarted only once per try", sum(1 for c in calls15 if c == ("adb", "shell", "am", "force-stop", "cc.forestapp")) == 1)
+H.adb = _orig_adb
+
 print(f"\n{PASSED} passed, {FAILED} failed")
 shutil.rmtree(TMP, ignore_errors=True)
 sys.exit(1 if FAILED else 0)
