@@ -39,7 +39,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
 BOT_WS_URL = os.environ.get("FOREST_BOT_WS", "wss://kau-forest-bot-production.up.railway.app")
-VERSION = 6
+VERSION = 7
 
 ADB_CANDIDATES = [
     (r"C:\Program Files\BlueStacks_nxt\HD-Adb.exe", "127.0.0.1:5555"),
@@ -283,6 +283,8 @@ def classify() -> str:
         return "all_done"
     if "No Internet Connection" in texts:
         return "no_internet_dialog"
+    if "weekly focus recap" in texts or "Take a Look" in texts:
+        return "recap_dialog"  # Forest's weekly recap pop-up (seen 2026-12-25)
     if "Something went wrong" in texts:
         return "error_dialog"
     if "at least 2 people" in texts:
@@ -333,6 +335,15 @@ def tidy(max_steps=6) -> str:
                 tap(*center(ok))
             else:
                 back()
+        elif state == "recap_dialog":
+            close = find(nodes, desc="Close") or find(nodes, text="Close")
+            if close:
+                tap(*center(close))
+            else:
+                back()
+                time.sleep(1.5)
+                if not forest_in_front():
+                    open_forest()
         elif state == "exit_dialog":
             tap(*center(find(nodes, text="Cancel")))
         elif state == "end_screen":
@@ -385,12 +396,30 @@ def ruler_y(nodes) -> int:
     return (y1 + y2) // 2 + 73
 
 
+def restart_forest():
+    """Force-stops and reopens Forest. Used when Forest stops answering taps:
+    on 2026-12-25 a weekly-recap pop-up that hadn't drawn yet swallowed every
+    tap for 6+ hours. Only called while preparing a room (no room or session
+    is open then)."""
+    log.warning("Forest isn't answering taps — restarting the app")
+    adb("shell", "am", "force-stop", PKG)
+    time.sleep(2)
+    open_forest()
+    time.sleep(3)
+    tidy()
+
+
 def set_timer(target: int):
     """Opens the Timer sheet and moves its ruler until it reads `target` minute."""
     tap(*TIMER, pause=2.5)
     nodes = dump()
     if read_minutes(nodes) is None:
-        raise ForestError("Timer sheet didn't open")
+        # Something is in the way (a pop-up still loading, a stuck screen).
+        restart_forest()
+        tap(*TIMER, pause=2.5)
+        nodes = dump()
+    if read_minutes(nodes) is None:
+        raise ForestError("Timer sheet didn't open (even after restarting Forest)")
     ry = ruler_y(nodes)
     log.info("timer sheet: %s minute now, ruler at y=%d", read_minutes(nodes), ry)
     for _ in range(25):
